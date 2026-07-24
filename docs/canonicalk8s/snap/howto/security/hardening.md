@@ -1,3 +1,9 @@
+---
+myst:
+  html_meta:
+    description: "How to harden a Canonical Kubernetes cluster with post-deployment security steps aligned with CIS and DISA STIG benchmarks."
+---
+
 # How to harden your {{product}} cluster
 
 <!-- SPREAD SUITE: snap_bootstrapped -->
@@ -425,6 +431,11 @@ repeat_checks "sudo k8s kubectl get nodes" "Ready"
 -->
 
 <!-- Charm end here -->
+
+<!-- SPREAD
+# Normalize anonymous authentication flag for testing
+sudo sed -i 's/--anonymous-auth="false"/--anonymous-auth=false/' /var/snap/k8s/common/args/kubelet
+-->
 
 ## CIS hardening
 
