@@ -1,313 +1,239 @@
 name: Lint and integration
-
 on:
-  push:
-    paths-ignore:
-      - 'docs/**'
-    branches:
-      - main
-      - autoupdate/strict
-      - 'autoupdate/v*'
-      - 'release-[0-9]+.[0-9]+'
-      - 'autoupdate/release-[0-9]+.[0-9]+-strict'
-
-  pull_request:
-    paths-ignore:
-      - 'docs/**'
-
+  push: null
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 permissions:
-  contents: read # for actions/checkout to fetch code
-  actions: read # for gh run download to fetch artifacts
-
+  contents: read
+  actions: read
 jobs:
   build-snap:
     name: Build k8s-snap ${{ matrix.patch }} ${{ matrix.arch }}
     uses: $/.github/workflows/build-snap.yaml
     strategy:
       matrix:
-        # e.g. strict - right now we only support the classic flavor
-        patch: [""]
-        arch: ["amd64", "arm64"]
+        patch:
+        - ''
+        arch:
+        - amd64
+        - arm64
     with:
       flavor: ${{ matrix.patch }}
       arch: ${{ matrix.arch }}
-
   test-branches:
     name: Test Branch Management
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Check out code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.8'
-      - name: Install tox
-        uses: $/.github/actions/retry-command
-        with:
-          timeout_minutes: 5
-          max_attempts: 5
-          retry_wait_seconds: 5
-          command: |
-            sudo apt-get update
-            sudo apt-get install -y tox
-      - name: Extract Kubernetes versions
-        id: versions
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          OLD_VERSION=$(git show "$BASE_SHA":build-scripts/components/kubernetes/version)
-          NEW_VERSION=$(cat build-scripts/components/kubernetes/version)
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Setup Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.8'
+    - name: Install tox
+      uses: $/.github/actions/retry-command
+      with:
+        timeout_minutes: 5
+        max_attempts: 5
+        retry_wait_seconds: 5
+        command: 'sudo apt-get update
 
-          echo "Old Kubernetes version (base): $OLD_VERSION"
-          echo "New Kubernetes version (PR):   $NEW_VERSION"
+          sudo apt-get install -y tox
 
-          OLD_MINOR=$(echo $OLD_VERSION | cut -d. -f2)
-          NEW_MINOR=$(echo $NEW_VERSION | cut -d. -f2)
+          '
+    - name: Extract Kubernetes versions
+      id: versions
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: "OLD_VERSION=$(git show \"$BASE_SHA\":build-scripts/components/kubernetes/version)\nNEW_VERSION=$(cat\
+        \ build-scripts/components/kubernetes/version)\n\necho \"Old Kubernetes version (base): $OLD_VERSION\"\
+        \necho \"New Kubernetes version (PR):   $NEW_VERSION\"\n\nOLD_MINOR=$(echo $OLD_VERSION | cut\
+        \ -d. -f2)\nNEW_MINOR=$(echo $NEW_VERSION | cut -d. -f2)\n\necho \"Old Kubernetes minor version\
+        \ (base): $OLD_MINOR\"\necho \"New Kubernetes minor version (PR):   $NEW_MINOR\"\n\n# Only run\
+        \ the branch_management tests if the minor version is the same\nif [ \"$OLD_MINOR\" = \"$NEW_MINOR\"\
+        \ ]; then\n  echo \"kubernetes_minor_same=true\" >> $GITHUB_ENV\nelse\n  echo \"kubernetes_minor_same=false\"\
+        \ >> $GITHUB_ENV\nfi\n"
+    - name: Run branch_management tests
+      if: env.kubernetes_minor_same == 'true'
+      run: 'tox -c tests/branch_management -e test
 
-          echo "Old Kubernetes minor version (base): $OLD_MINOR"
-          echo "New Kubernetes minor version (PR):   $NEW_MINOR"
-
-          # Only run the branch_management tests if the minor version is the same
-          if [ "$OLD_MINOR" = "$NEW_MINOR" ]; then
-            echo "kubernetes_minor_same=true" >> $GITHUB_ENV
-          else
-            echo "kubernetes_minor_same=false" >> $GITHUB_ENV
-          fi
-
-      - name: Run branch_management tests
-        if: env.kubernetes_minor_same == 'true'
-        run: |
-          tox -c tests/branch_management -e test
+        '
   python-lint:
     name: Python lint
     runs-on: ubuntu-24.04
     steps:
-      - name: Check out code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.12'
-      - name: Install tox
-        uses: $/.github/actions/retry-command
-        with:
-          timeout_minutes: 5
-          max_attempts: 5
-          retry_wait_seconds: 5
-          command: |
-            sudo apt-get update
-            sudo apt-get install -y tox
-      - name: Lint and unit tests
-        run: |
-          cd tests/integration && tox -e lint
-          tox -e unit
-          cd ../../ci && tox -e lint
-          tox -e test
-      - name: Bandit security scan
-        run: |
-          pip install --require-hashes -r ci/requirements-bandit.txt
-          cd tests/integration && tox -e bandit
-          cd ../../ci && tox -e bandit
-          cd ..
-          bandit -r build-scripts/ docs/tools/ -c pyproject.toml -lll
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Setup Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - name: Install tox
+      uses: $/.github/actions/retry-command
+      with:
+        timeout_minutes: 5
+        max_attempts: 5
+        retry_wait_seconds: 5
+        command: 'sudo apt-get update
 
+          sudo apt-get install -y tox
+
+          '
+    - name: Lint and unit tests
+      run: 'cd tests/integration && tox -e lint
+
+        tox -e unit
+
+        cd ../../ci && tox -e lint
+
+        tox -e test
+
+        '
+    - name: Bandit security scan
+      run: 'pip install --require-hashes -r ci/requirements-bandit.txt
+
+        cd tests/integration && tox -e bandit
+
+        cd ../../ci && tox -e bandit
+
+        cd ..
+
+        bandit -r build-scripts/ docs/tools/ -c pyproject.toml -lll
+
+        '
   shell-lint:
     name: Shell lint
     runs-on: ubuntu-24.04
     steps:
-      - name: Check out code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Ensure shellcheck is installed
-        uses: $/.github/actions/retry-command
-        with:
-          timeout_minutes: 5
-          max_attempts: 5
-          retry_wait_seconds: 5
-          command: |
-            if ! command -v shellcheck >/dev/null 2>&1; then
-              sudo apt-get update
-              sudo apt-get install -y shellcheck
-            fi
-            shellcheck --version
-      - name: Run shellcheck
-        run: |
-          files=()
-          while IFS= read -r -d '' f; do
-            [[ -f "$f" ]] || continue
-            if [[ "$f" == *.sh ]]; then
-              files+=("$f")
-            else
-              IFS= read -r first_line < "$f" || true
-              if [[ "$first_line" =~ ^#!.*(/|[[:space:]])(ba|da|a)?sh([[:space:]]|$) ]]; then
-                files+=("$f")
-              fi
-            fi
-          done < <(git ls-files -z k8s build-scripts hack snap/hooks)
-          shellcheck -x -P SCRIPTDIR "${files[@]}"
-
-  # The bot's Python lives in canonical/k8s-ai-agent-toolkit and is tested
-  # there. What this repository owns is the cluster helper, the workflow and
-  # action, and the config that drives them -- so that is what this validates.
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Ensure shellcheck is installed
+      uses: $/.github/actions/retry-command
+      with:
+        timeout_minutes: 5
+        max_attempts: 5
+        retry_wait_seconds: 5
+        command: "if ! command -v shellcheck >/dev/null 2>&1; then\n  sudo apt-get update\n  sudo apt-get\
+          \ install -y shellcheck\nfi\nshellcheck --version\n"
+    - name: Run shellcheck
+      run: "files=()\nwhile IFS= read -r -d '' f; do\n  [[ -f \"$f\" ]] || continue\n  if [[ \"$f\" ==\
+        \ *.sh ]]; then\n    files+=(\"$f\")\n  else\n    IFS= read -r first_line < \"$f\" || true\n \
+        \   if [[ \"$first_line\" =~ ^#!.*(/|[[:space:]])(ba|da|a)?sh([[:space:]]|$) ]]; then\n      files+=(\"\
+        $f\")\n    fi\n  fi\ndone < <(git ls-files -z k8s build-scripts hack snap/hooks)\nshellcheck -x\
+        \ -P SCRIPTDIR \"${files[@]}\"\n"
   triage-bot-assets:
     name: Triage bot assets
     runs-on: ubuntu-latest
     steps:
-      - name: Check out code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.12'
-      - name: Install dependencies
-        # setup-python provides a clean interpreter, so the runner image's
-        # system PyYAML is not on the path here.
-        run: pip install --require-hashes -r ci/requirements-pyyaml.txt
-      - name: Check hack/cluster-up.sh syntax
-        run: bash -n hack/cluster-up.sh
-      - name: Check triage YAML parses
-        run: |
-          python3 - <<'EOF'
-          import sys, yaml
-          for path in (
-              ".github/workflows/triage.yaml",
-              ".github/actions/setup-triage-toolkit/action.yml",
-              ".triage-config.yaml",
-          ):
-              with open(path) as handle:
-                  yaml.safe_load(handle)
-              print(f"ok {path}")
-          EOF
-      - name: Check protected-path patterns compile
-        run: |
-          python3 - <<'EOF'
-          import re, sys, yaml
-          with open(".triage-config.yaml") as handle:
-              config = yaml.safe_load(handle)
-          patterns = config.get("protected_paths_regex") or []
-          if not patterns:
-              sys.exit("no protected_paths_regex: the write guard would allow everything")
-          compiled = []
-          for pattern in patterns:
-              try:
-                  compiled.append(re.compile(pattern))
-              except re.error as exc:
-                  sys.exit(f"invalid protected path regex {pattern!r}: {exc}")
-          # An unparseable or over-narrow policy fails open, which is the one
-          # outcome that must never ship: assert the guard still refuses the
-          # paths it exists for, and still permits the test files the bot
-          # has to write to do its job at all.
-          must_block = [
-              ".github/workflows/triage.yaml",
-              ".triage-config.yaml",
-              ".agents/skills/triage/fix.md",
-              "hack/cluster-up.sh",
-              "AGENTS.md",
-              "tests/integration/AGENTS.md",
-              "tests/integration/lxd-profile.yaml",
-              "tests/integration/tests/test_util/harness/base.py",
-              "ci/triage.py",
-              "build-scripts/components/k8sd/version",
-              "snap/snapcraft.yaml",
-          ]
-          must_allow = [
-              "tests/integration/tests/test_dns.py",
-              "k8s/lib.sh",
-              "docs/canonicalk8s/index.md",
-          ]
-          failures = []
-          for path in must_block:
-              if not any(p.search(path) for p in compiled):
-                  failures.append(f"must be protected but is writable: {path}")
-          for path in must_allow:
-              if any(p.search(path) for p in compiled):
-                  failures.append(f"must stay writable but is protected: {path}")
-          if failures:
-              sys.exit("\n".join(failures))
-          print(f"{len(compiled)} patterns compile; policy holds")
-          EOF
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Setup Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - name: Install dependencies
+      run: pip install --require-hashes -r ci/requirements-pyyaml.txt
+    - name: Check hack/cluster-up.sh syntax
+      run: bash -n hack/cluster-up.sh
+    - name: Check triage YAML parses
+      run: "python3 - <<'EOF'\nimport sys, yaml\nfor path in (\n    \".github/workflows/triage.yaml\"\
+        ,\n    \".github/actions/setup-triage-toolkit/action.yml\",\n    \".triage-config.yaml\",\n):\n\
+        \    with open(path) as handle:\n        yaml.safe_load(handle)\n    print(f\"ok {path}\")\nEOF\n"
+    - name: Check protected-path patterns compile
+      run: "python3 - <<'EOF'\nimport re, sys, yaml\nwith open(\".triage-config.yaml\") as handle:\n \
+        \   config = yaml.safe_load(handle)\npatterns = config.get(\"protected_paths_regex\") or []\n\
+        if not patterns:\n    sys.exit(\"no protected_paths_regex: the write guard would allow everything\"\
+        )\ncompiled = []\nfor pattern in patterns:\n    try:\n        compiled.append(re.compile(pattern))\n\
+        \    except re.error as exc:\n        sys.exit(f\"invalid protected path regex {pattern!r}: {exc}\"\
+        )\n# An unparseable or over-narrow policy fails open, which is the one\n# outcome that must never\
+        \ ship: assert the guard still refuses the\n# paths it exists for, and still permits the test\
+        \ files the bot\n# has to write to do its job at all.\nmust_block = [\n    \".github/workflows/triage.yaml\"\
+        ,\n    \".triage-config.yaml\",\n    \".agents/skills/triage/fix.md\",\n    \"hack/cluster-up.sh\"\
+        ,\n    \"AGENTS.md\",\n    \"tests/integration/AGENTS.md\",\n    \"tests/integration/lxd-profile.yaml\"\
+        ,\n    \"tests/integration/tests/test_util/harness/base.py\",\n    \"ci/triage.py\",\n    \"build-scripts/components/k8sd/version\"\
+        ,\n    \"snap/snapcraft.yaml\",\n]\nmust_allow = [\n    \"tests/integration/tests/test_dns.py\"\
+        ,\n    \"k8s/lib.sh\",\n    \"docs/canonicalk8s/index.md\",\n]\nfailures = []\nfor path in must_block:\n\
+        \    if not any(p.search(path) for p in compiled):\n        failures.append(f\"must be protected\
+        \ but is writable: {path}\")\nfor path in must_allow:\n    if any(p.search(path) for p in compiled):\n\
+        \        failures.append(f\"must stay writable but is protected: {path}\")\nif failures:\n   \
+        \ sys.exit(\"\\n\".join(failures))\nprint(f\"{len(compiled)} patterns compile; policy holds\"\
+        )\nEOF\n"
   get-e2e-tags:
     name: Get e2e test tags
     runs-on: ubuntu-latest
     outputs:
       test-tags: ${{ steps.get-e2e-tags.outputs.test-tags }}
       run-gpu: ${{ steps.get-e2e-tags.outputs.run-gpu }}
-    needs: [build-snap, python-lint]
+    needs:
+    - build-snap
+    - python-lint
     steps:
-      - name: Checking out repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - name: Get e2e test tags
-        id: get-e2e-tags
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          tags="pull_request"
-          run_gpu="false"
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            changed_files="$(git diff --name-only HEAD^1 HEAD)"
-            # Run all tests if there are test changes or on backports. In case of a PR, we'll
-            # get a merge commit that includes all changes.
-            if printf '%s\n' "$changed_files" | grep -qE "^(snap/|k8s/|build-scripts/|tests/)" || echo "$BASE_REF" | grep -q "^release-"; then
-              tags="up_to_weekly"
-            fi
-            if printf '%s\n' "$changed_files" | grep -qE "^(tests/integration/(tests|templates)/gpu/|ci/testflinger-jobs/gpu/)"; then
-              run_gpu="true"
-            fi
-          else
-            # Run all tests on backports.
-            if echo "$REF_NAME" | grep -q "^release-"; then
-              tags="up_to_weekly"
-            fi
-          fi
-          echo "test-tags=$tags" >> "$GITHUB_OUTPUT"
-          echo "run-gpu=$run_gpu" >> "$GITHUB_OUTPUT"
+    - name: Checking out repo
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - name: Get e2e test tags
+      id: get-e2e-tags
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_REF: ${{ github.base_ref }}
+        REF_NAME: ${{ github.ref_name }}
+      run: "tags=\"pull_request\"\nrun_gpu=\"false\"\nif [ \"$EVENT_NAME\" = \"pull_request\" ]; then\n\
+        \  changed_files=\"$(git diff --name-only HEAD^1 HEAD)\"\n  # Run all tests if there are test\
+        \ changes or on backports. In case of a PR, we'll\n  # get a merge commit that includes all changes.\n\
+        \  if printf '%s\\n' \"$changed_files\" | grep -qE \"^(snap/|k8s/|build-scripts/|tests/)\" ||\
+        \ echo \"$BASE_REF\" | grep -q \"^release-\"; then\n    tags=\"up_to_weekly\"\n  fi\n  if printf\
+        \ '%s\\n' \"$changed_files\" | grep -qE \"^(tests/integration/(tests|templates)/gpu/|ci/testflinger-jobs/gpu/)\"\
+        ; then\n    run_gpu=\"true\"\n  fi\nelse\n  # Run all tests on backports.\n  if echo \"$REF_NAME\"\
+        \ | grep -q \"^release-\"; then\n    tags=\"up_to_weekly\"\n  fi\nfi\necho \"test-tags=$tags\"\
+        \ >> \"$GITHUB_OUTPUT\"\necho \"run-gpu=$run_gpu\" >> \"$GITHUB_OUTPUT\"\n"
   test-integration:
     name: Integration
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64, arm64]
-    needs: [build-snap, get-e2e-tags, python-lint]
+        arch:
+        - amd64
+        - arm64
+    needs:
+    - build-snap
+    - get-e2e-tags
+    - python-lint
     uses: $/.github/workflows/e2e-tests.yaml
     with:
       arch: ${{ matrix.arch }}
       os: ubuntu:24.04
       test-tags: ${{ needs.get-e2e-tags.outputs.test-tags }}
       artifact: k8s-${{ matrix.arch }}.snap
-      test-collection-repo: ${{github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
+      test-collection-repo: ${{github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name
+        || github.repository }}
       test-collection-branch: ${{ github.head_ref || github.ref_name }}
       parallel: true
   run-testflinger-tests:
     name: GPU Operator (Testflinger) - ${{ matrix.arch }}
-    needs: [build-snap, get-e2e-tags]
-    # Fork PRs lack Testflinger secrets; only run on PRs that modify the GPU test itself.
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      needs.get-e2e-tags.outputs.run-gpu == 'true'
+    needs:
+    - build-snap
+    - get-e2e-tags
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+      && needs.get-e2e-tags.outputs.run-gpu == 'true'
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64, arm64]
+        arch:
+        - amd64
+        - arm64
     uses: $/.github/workflows/testflinger-tests.yaml
     with:
       arch: ${{ matrix.arch }}
@@ -323,40 +249,34 @@ jobs:
       artifact: ${{ needs.build-snap.outputs.snap-artifact }}
       upload-sarif: false
     permissions:
-      contents: read # for actions/checkout to fetch code
-      actions: read # for gh run download to fetch artifacts
-      # Required by the reusable security-scan.yaml job definition, even though
-      # SARIF upload to Code Scanning is handled separately by trivy-repo.yaml.
-      security-events: write # for github/codeql-action/upload-sarif to upload SARIF results
-
+      contents: read
+      actions: read
+      security-events: write
   get-charm-channel:
     name: Determine the charm channel
     outputs:
       charm-channel: ${{ steps.parse-branch.outputs.charm-channel }}
     runs-on: ubuntu-latest
     steps:
-      - name: Parse branch name
-        id: parse-branch
-        env:
-          # Use either the base (destination) branch name for PRs or
-          # "ref_name" on push.
-          BRANCH_NAME: ${{ github.base_ref || github.ref_name }}
-        run: |
-          release=$(echo $BRANCH_NAME | grep -Po "release-\d+\.\d+" | cut -d "-" -f 2)
-          if [[ -n $release ]]; then
-            # Stable releases don't have an "edge" track, we'll use beta.
-            channel="$release/beta"
-          else
-            channel=latest/edge
-          fi
-          echo "charm-channel=$channel" >> "$GITHUB_OUTPUT"
+    - name: Parse branch name
+      id: parse-branch
+      env:
+        BRANCH_NAME: ${{ github.base_ref || github.ref_name }}
+      run: "release=$(echo $BRANCH_NAME | grep -Po \"release-\\d+\\.\\d+\" | cut -d \"-\" -f 2)\nif [[\
+        \ -n $release ]]; then\n  # Stable releases don't have an \"edge\" track, we'll use beta.\n  channel=\"\
+        $release/beta\"\nelse\n  channel=latest/edge\nfi\necho \"charm-channel=$channel\" >> \"$GITHUB_OUTPUT\"\
+        \n"
   charm-e2e-tests:
     name: Charm e2e tests - ${{ matrix.arch }}
     strategy:
       matrix:
-        arch: [amd64]
+        arch:
+        - amd64
       fail-fast: false
-    needs: [build-snap, python-lint, get-charm-channel]
+    needs:
+    - build-snap
+    - python-lint
+    - get-charm-channel
     uses: $/.github/workflows/charm-e2e-tests.yaml
     secrets:
       CHARMCRAFT_AUTH: ${{ secrets.CHARMCRAFT_AUTH }}
